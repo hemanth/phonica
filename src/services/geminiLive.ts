@@ -1,11 +1,14 @@
 import { LiveStatus } from '../types';
+import { DEFAULT_GEMINI_LIVE_MODEL } from '../data/geminiVoices';
 
 export interface TargetWordInfo {
   word: string;
   language: string;
   locale?: string;
+  ipa?: string;
   phonetic?: string;
   syllables?: string[];
+  translation?: string;
   meaning?: string;
 }
 
@@ -29,7 +32,6 @@ export class GeminiLiveClient {
   private inputAudioCtx: AudioContext | null = null;
   private outputAudioCtx: AudioContext | null = null;
   private mediaStream: MediaStream | null = null;
-  private workletNode: AudioWorkletNode | null = null;
   private silentGain: GainNode | null = null;
   private scriptProcessor: ScriptProcessorNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
@@ -40,6 +42,7 @@ export class GeminiLiveClient {
   private pendingInitialPrompt: string | null = null;
   private options: GeminiLiveOptions;
   private currentAssistantTranscript: string = '';
+  private currentUserTranscript: string = '';
 
   constructor(options: GeminiLiveOptions) {
     this.options = options;
@@ -57,8 +60,9 @@ export class GeminiLiveClient {
       this.isSetupComplete = false;
       this.pendingInitialPrompt = initialPrompt || null;
       this.currentAssistantTranscript = '';
+      this.currentUserTranscript = '';
 
-      // 1. PRIME & UNLOCK AUDIO CONTEXTS IMMEDIATELY IN DIRECT USER GESTURE CONTEXT
+      // 1. Prime audio contexts on user gesture
       this.inputAudioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
       if (this.inputAudioCtx.state === 'suspended') {
         await this.inputAudioCtx.resume();
@@ -72,7 +76,7 @@ export class GeminiLiveClient {
       }
       this.outputAudioTime = this.outputAudioCtx.currentTime;
 
-      // 2. Prepare microphone hardware while user gesture is active
+      // 2. Prepare microphone hardware
       await this.startMicrophone();
 
       // 3. Connect WebSocket to Google Gemini Bidi endpoint (v1beta)
@@ -82,10 +86,10 @@ export class GeminiLiveClient {
       this.ws.onopen = () => {
         this.isConnected = true;
 
-        // Determine validated target model
-        let targetModel = (this.options.model || 'models/gemini-3.8-live').trim();
-        if (!targetModel.startsWith('models/gemini-3.8-live')) {
-          targetModel = 'models/gemini-3.8-live';
+        // Default to flagship Gemini 4 Live; accept any valid models/* Live model
+        let targetModel = (this.options.model || '').trim();
+        if (!targetModel || !targetModel.startsWith('models/')) {
+          targetModel = DEFAULT_GEMINI_LIVE_MODEL;
         }
 
         const coachingLang = this.options.coachingLanguage || 'English (US)';
@@ -94,6 +98,8 @@ export class GeminiLiveClient {
         const targetLocale = this.options.targetLocale || 'en-US';
         const targetWord = this.options.targetWord;
         const voiceName = this.options.voiceName || 'Puck';
+        const wordIpa = targetWord?.ipa || targetWord?.phonetic || 'N/A';
+        const wordMeaning = targetWord?.translation || targetWord?.meaning;
 
         const setupMessage: any = {
           setup: {
@@ -109,6 +115,7 @@ export class GeminiLiveClient {
               }
             },
             inputAudioTranscription: {},
+            outputAudioTranscription: {},
             systemInstruction: {
               parts: [
                 {
@@ -119,7 +126,7 @@ SESSION LOCALE & LINGUISTIC SPECIFICATION:
 - VOICE PERSONA: ${voiceName} (Strict Single Voice)
 - COACHING CONVERSATION LANGUAGE: ${coachingLang} (Locale: ${coachingLocale})
 - TARGET PRACTICE LANGUAGE: ${targetLang} (Locale: ${targetLocale})
-${targetWord ? `- CURRENT PRACTICE WORD: "${targetWord.word}" (Locale: ${targetLocale}, IPA: ${targetWord.phonetic || 'N/A'}, Syllables: ${targetWord.syllables?.join(' · ') || targetWord.word}${targetWord.meaning ? `, Meaning: "${targetWord.meaning}"` : ''})` : ''}
+${targetWord ? `- CURRENT PRACTICE WORD: "${targetWord.word}" (Locale: ${targetLocale}, IPA: ${wordIpa}, Syllables: ${targetWord.syllables?.join(' · ') || targetWord.word}${wordMeaning ? `, Meaning: "${wordMeaning}"` : ''})` : ''}
 
 CRITICAL RULES:
 1. STRICT CONSISTENT VOICE & COACHING STREAM:
@@ -139,12 +146,6 @@ CRITICAL RULES:
             }
           }
         };
-
-        if (targetModel.includes('extended-thinking')) {
-          setupMessage.setup.generationConfig.thinkingConfig = {
-            thinkingLevel: 'HIGH'
-          };
-        }
 
         this.ws?.send(JSON.stringify(setupMessage));
       };
@@ -174,48 +175,62 @@ CRITICAL RULES:
             }
           }
 
-          // 2. Handle assistant speech transcription
+          // 2. Handle assistant spoken transcription (Gemini outputTranscription)
           if (data.serverContent?.outputTranscription?.text) {
             const textChunk = data.serverContent.outputTranscription.text;
             this.currentAssistantTranscript += textChunk;
           }
 
-          // User input audio transcription from server
-          if (data.serverContent?.inputAudioTranscription?.text) {
-            this.options.onTranscript?.('user', data.serverContent.inputAudioTranscription.text);
+          // 3. Handle user speech transcription (Gemini sends inputTranscription)
+          const userTextChunk = data.serverContent?.inputTranscription?.text || data.serverContent?.inputAudioTranscription?.text;
+          if (userTextChunk) {
+            this.currentUserTranscript += userTextChunk;
+            this.options.onStatusChange?.('listening');
           }
           if (data.serverContent?.userTurn?.parts) {
             for (const part of data.serverContent.userTurn.parts) {
               if (part.text) {
-                this.options.onTranscript?.('user', part.text);
+                this.currentUserTranscript += part.text;
               }
             }
           }
 
-          // 3. Handle model audio chunks
+          // 4. Handle model audio chunks
           if (data.serverContent?.modelTurn?.parts) {
+            // Once the coach starts speaking, emit the user's recognized speech to the transcript feed
+            if (this.currentUserTranscript.trim()) {
+              this.options.onTranscript?.('user', this.currentUserTranscript.trim());
+              this.currentUserTranscript = '';
+            }
+
             this.options.onStatusChange?.('speaking');
 
             for (const part of data.serverContent.modelTurn.parts) {
               if (part.inlineData && part.inlineData.data) {
-                // Audio chunk received (PCM 24000Hz 16-bit little endian)
-                this.playAudioChunk(part.inlineData.data, 24000);
+                // Audio chunk received (PCM 24000Hz 16-bit little endian by default)
+                const rateMatch = String(part.inlineData.mimeType || '').match(/rate=(\d+)/i);
+                const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+                this.playAudioChunk(part.inlineData.data, Number.isFinite(sampleRate) ? sampleRate : 24000);
               }
-              if (part.text) {
+              if (part.text && !part.thought && !this.currentAssistantTranscript) {
                 this.currentAssistantTranscript += part.text;
               }
             }
           }
 
-          // 4. Handle interruption (user spoke over coach)
+          // 5. Handle interruption (server VAD detected user barge-in)
           if (data.serverContent?.interrupted) {
             this.stopAudioPlayback();
             this.currentAssistantTranscript = '';
             this.options.onStatusChange?.('listening');
           }
 
-          // 5. Handle turn completion from model
+          // 6. Handle turn completion from model
           if (data.serverContent?.turnComplete || data.serverContent?.generationComplete) {
+            if (this.currentUserTranscript.trim()) {
+              this.options.onTranscript?.('user', this.currentUserTranscript.trim());
+              this.currentUserTranscript = '';
+            }
             if (this.currentAssistantTranscript.trim()) {
               this.options.onTranscript?.('assistant', this.currentAssistantTranscript.trim());
               this.currentAssistantTranscript = '';
@@ -270,16 +285,6 @@ CRITICAL RULES:
     return result;
   }
 
-  /**
-   * Evaluates user voice activity for barge-in audio stopping
-   */
-  private handleVoiceActivity(rms: number) {
-    if (rms > 0.05) {
-      // User spoke over assistant playback: interrupt playback immediately
-      this.stopAudioPlayback();
-    }
-  }
-
   private async startMicrophone() {
     try {
       if (!this.inputAudioCtx || this.inputAudioCtx.state === 'closed') {
@@ -304,16 +309,13 @@ CRITICAL RULES:
       const processAudioChunk = (inputData: Float32Array) => {
         if (!this.isConnected || !this.isSetupComplete || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 
-        // Calculate audio RMS for visualizer and VAD
+        // Calculate audio RMS for visualizer
         let sum = 0;
         for (let i = 0; i < inputData.length; i++) {
           sum += inputData[i] * inputData[i];
         }
         const rms = Math.sqrt(sum / inputData.length);
         this.options.onAudioLevel?.(Math.min(1, rms * 4));
-
-        // Evaluate Voice Activity Detection for conversational back-and-forth
-        this.handleVoiceActivity(rms);
 
         // Resample input audio buffer to 16,000 Hz if hardware operates at 44.1k or 48k
         const pcm16kData = this.resampleTo16k(inputData, actualSampleRate);
@@ -336,79 +338,29 @@ CRITICAL RULES:
 
         const realTimeMessage = {
           realtimeInput: {
-            mediaChunks: [
-              {
-                mimeType: 'audio/pcm;rate=16000',
-                data: base64Audio
-              }
-            ]
+            audio: {
+              mimeType: 'audio/pcm;rate=16000',
+              data: base64Audio
+            }
           }
         };
 
         this.ws.send(JSON.stringify(realTimeMessage));
       };
 
-      let workletReady = false;
-      if (this.inputAudioCtx.audioWorklet) {
-        try {
-          const workletCode = `
-class GeminiAudioProcessor extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    this.bufferSize = 2048;
-    this.buffer = new Float32Array(this.bufferSize);
-    this.bytesWritten = 0;
-  }
+      // Use standard ScriptProcessorNode connected to silent gain to keep streaming audio reliably
+      this.scriptProcessor = this.inputAudioCtx.createScriptProcessor(2048, 1, 1);
+      this.scriptProcessor.onaudioprocess = (e) => {
+        const inputData = e.inputBuffer.getChannelData(0);
+        processAudioChunk(inputData);
+      };
 
-  process(inputs) {
-    const input = inputs[0];
-    if (!input || !input[0]) return true;
-    const channel = input[0];
+      this.silentGain = this.inputAudioCtx.createGain();
+      this.silentGain.gain.value = 0;
 
-    for (let i = 0; i < channel.length; i++) {
-      this.buffer[this.bytesWritten++] = channel[i];
-      if (this.bytesWritten >= this.bufferSize) {
-        this.port.postMessage(this.buffer.slice(0, this.bufferSize));
-        this.bytesWritten = 0;
-      }
-    }
-    return true;
-  }
-}
-try {
-  registerProcessor('gemini-audio-processor', GeminiAudioProcessor);
-} catch (e) {}
-`;
-          const blob = new Blob([workletCode], { type: 'application/javascript' });
-          const workletUrl = URL.createObjectURL(blob);
-          await this.inputAudioCtx.audioWorklet.addModule(workletUrl);
-
-          this.workletNode = new AudioWorkletNode(this.inputAudioCtx, 'gemini-audio-processor');
-          this.workletNode.port.onmessage = (event) => {
-            processAudioChunk(event.data);
-          };
-
-          this.silentGain = this.inputAudioCtx.createGain();
-          this.silentGain.gain.value = 0;
-
-          this.sourceNode.connect(this.workletNode);
-          this.workletNode.connect(this.silentGain);
-          this.silentGain.connect(this.inputAudioCtx.destination);
-          workletReady = true;
-        } catch (workletErr) {
-          console.warn('AudioWorklet setup failed, falling back to ScriptProcessor', workletErr);
-          workletReady = false;
-        }
-      }
-
-      if (!workletReady) {
-        this.scriptProcessor = this.inputAudioCtx.createScriptProcessor(2048, 1, 1);
-        this.scriptProcessor.onaudioprocess = (e) => {
-          processAudioChunk(e.inputBuffer.getChannelData(0));
-        };
-        this.sourceNode.connect(this.scriptProcessor);
-        this.scriptProcessor.connect(this.inputAudioCtx.destination);
-      }
+      this.sourceNode.connect(this.scriptProcessor);
+      this.scriptProcessor.connect(this.silentGain);
+      this.silentGain.connect(this.inputAudioCtx.destination);
 
       this.options.onStatusChange?.('listening');
 
@@ -541,28 +493,19 @@ try {
 
   private cleanupAudio() {
     this.stopAudioPlayback();
-    if (this.silenceTimer) {
-      clearTimeout(this.silenceTimer);
-      this.silenceTimer = null;
-    }
-    this.isUserSpeaking = false;
-    this.speechDetectedInTurn = false;
+    this.currentUserTranscript = '';
     this.currentAssistantTranscript = '';
 
-    if (this.workletNode) {
-      this.workletNode.disconnect();
-      this.workletNode = null;
-    }
     if (this.silentGain) {
-      this.silentGain.disconnect();
+      try { this.silentGain.disconnect(); } catch (e) {}
       this.silentGain = null;
     }
     if (this.scriptProcessor) {
-      this.scriptProcessor.disconnect();
+      try { this.scriptProcessor.disconnect(); } catch (e) {}
       this.scriptProcessor = null;
     }
     if (this.sourceNode) {
-      this.sourceNode.disconnect();
+      try { this.sourceNode.disconnect(); } catch (e) {}
       this.sourceNode = null;
     }
     if (this.mediaStream) {
