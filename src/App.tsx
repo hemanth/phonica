@@ -13,6 +13,13 @@ import {
   COACHING_LANGUAGES
 } from './types';
 import { LANGUAGES, WORDS_DATABASE } from './data/words';
+import {
+  DEFAULT_GEMINI_LIVE_MODEL,
+  DEFAULT_GEMINI_TTS_MODEL,
+  normalizeGeminiLiveModel,
+  normalizeGeminiTtsModel,
+  getGeminiTtsModelShortLabel
+} from './data/geminiVoices';
 import { Header } from './components/Header';
 import { LanguageSelector } from './components/LanguageSelector';
 import { WordHero } from './components/WordHero';
@@ -72,11 +79,25 @@ export const App: React.FC = () => {
   const [openAIVoice, setOpenAIVoice] = useState<string>(() => localStorage.getItem('openai_voice') || 'alloy');
   const [geminiModel, setGeminiModel] = useState<string>(() => {
     const saved = localStorage.getItem('gemini_model');
-    if (!saved || !saved.startsWith('models/gemini-3.8-live')) {
-      localStorage.setItem('gemini_model', 'models/gemini-3.8-live');
-      return 'models/gemini-3.8-live';
+    const migrated = localStorage.getItem('gemini_model_migrated_v4');
+    if (!migrated && (!saved || saved === 'models/gemini-2.5-flash-native-audio-latest')) {
+      localStorage.setItem('gemini_model', DEFAULT_GEMINI_LIVE_MODEL);
+      localStorage.setItem('gemini_model_migrated_v4', '1');
+      return DEFAULT_GEMINI_LIVE_MODEL;
     }
-    return saved;
+    const normalized = normalizeGeminiLiveModel(saved);
+    if (normalized !== saved) {
+      localStorage.setItem('gemini_model', normalized);
+    }
+    return normalized;
+  });
+  const [geminiTtsModel, setGeminiTtsModel] = useState<string>(() => {
+    const saved = localStorage.getItem('gemini_tts_model');
+    const normalized = normalizeGeminiTtsModel(saved);
+    if (normalized !== saved) {
+      localStorage.setItem('gemini_tts_model', normalized);
+    }
+    return normalized;
   });
   
   // Spoken Coaching Stream Language (defaults to EN_US)
@@ -85,13 +106,15 @@ export const App: React.FC = () => {
     return (saved && saved !== 'AUTO') ? saved : 'EN_US';
   });
   
-  // App State: Default to OpenAI GPT-Live-1 WebRTC whenever key is set or by default
+  // App State: Default to Gemini Live if key is configured, or OpenAI if configured
   const [engine, setEngine] = useState<LiveEngine>(() => {
     const saved = localStorage.getItem('selected_engine') as LiveEngine;
     if (saved) return saved;
-    if (localStorage.getItem('openai_api_key')) return 'openai';
-    if (localStorage.getItem('gemini_api_key')) return 'gemini';
-    return 'openai';
+    const hasGemKey = Boolean(localStorage.getItem('gemini_api_key') || (import.meta as any).env?.VITE_GEMINI_API_KEY);
+    const hasOaKey = Boolean(localStorage.getItem('openai_api_key') || (import.meta as any).env?.VITE_OPENAI_API_KEY);
+    if (hasGemKey) return 'gemini';
+    if (hasOaKey) return 'openai';
+    return 'gemini';
   });
   const [selectedLanguageId, setSelectedLanguageId] = useState<LanguageId | 'all'>('all');
   const [selectedDifficulty, setSelectedDifficulty] = useState<WordDifficulty | 'all'>('all');
@@ -149,25 +172,36 @@ export const App: React.FC = () => {
   const effectiveCoachingLanguageLocale = activeCoachingLang.code;
 
   // Save credentials
-  const handleSaveKeys = (newGemKey: string, newOaKey: string, newGVoice: string, newOVoice: string, newGModel?: string) => {
+  const handleSaveKeys = (
+    newGemKey: string,
+    newOaKey: string,
+    newGVoice: string,
+    newOVoice: string,
+    newGModel?: string,
+    newGTtsModel?: string
+  ) => {
     const cleanGemKey = (newGemKey || '').trim();
     const cleanOaKey = (newOaKey || '').trim();
-    const cleanGModel = (newGModel && newGModel.startsWith('models/gemini-3.8-live')) ? newGModel : 'models/gemini-3.8-live';
+    const cleanGModel = normalizeGeminiLiveModel(newGModel || geminiModel);
+    const cleanGTtsModel = normalizeGeminiTtsModel(newGTtsModel || geminiTtsModel);
 
     setGeminiKey(cleanGemKey);
     setOpenAIKey(cleanOaKey);
     setGeminiVoice(newGVoice);
     setOpenAIVoice(newOVoice);
     setGeminiModel(cleanGModel);
+    setGeminiTtsModel(cleanGTtsModel);
 
     localStorage.setItem('gemini_api_key', cleanGemKey);
     localStorage.setItem('openai_api_key', cleanOaKey);
     localStorage.setItem('gemini_voice', newGVoice);
     localStorage.setItem('openai_voice', newOVoice);
     localStorage.setItem('gemini_model', cleanGModel);
+    localStorage.setItem('gemini_model_migrated_v4', '1');
+    localStorage.setItem('gemini_tts_model', cleanGTtsModel);
 
-    // If OpenAI key is added, seamlessly switch engine to OpenAI GPT-Live-1 WebRTC
-    if (cleanOaKey && !openAIKey) {
+    // If OpenAI key is added without a Gemini key, seamlessly switch engine to OpenAI GPT-Live-1 WebRTC
+    if (cleanOaKey && !openAIKey && !cleanGemKey) {
       setEngine('openai');
       localStorage.setItem('selected_engine', 'openai');
     }
@@ -219,9 +253,9 @@ export const App: React.FC = () => {
             word: chosen.word,
             language: wordLang.name,
             locale: wordLang.code,
-            phonetic: chosen.phonetic,
+            ipa: chosen.ipa,
             syllables: chosen.syllables,
-            meaning: chosen.meaning
+            translation: chosen.translation
           }
         });
         openAIClientRef.current?.updateContext({
@@ -233,9 +267,9 @@ export const App: React.FC = () => {
             word: chosen.word,
             language: wordLang.name,
             locale: wordLang.code,
-            phonetic: chosen.phonetic,
+            ipa: chosen.ipa,
             syllables: chosen.syllables,
-            meaning: chosen.meaning
+            translation: chosen.translation
           }
         });
 
@@ -288,9 +322,9 @@ export const App: React.FC = () => {
                 word: generated.word,
                 language: targetLang.name,
                 locale: targetLang.code,
-                phonetic: generated.phonetic,
+                ipa: generated.ipa,
                 syllables: generated.syllables,
-                meaning: generated.meaning
+                translation: generated.translation
               }
             });
             openAIClientRef.current?.updateContext({
@@ -302,9 +336,9 @@ export const App: React.FC = () => {
                 word: generated.word,
                 language: targetLang.name,
                 locale: targetLang.code,
-                phonetic: generated.phonetic,
+                ipa: generated.ipa,
                 syllables: generated.syllables,
-                meaning: generated.meaning
+                translation: generated.translation
               }
             });
 
@@ -347,9 +381,9 @@ export const App: React.FC = () => {
           word: chosen.word,
           language: wordLang.name,
           locale: wordLang.code,
-          phonetic: chosen.phonetic,
+          ipa: chosen.ipa,
           syllables: chosen.syllables,
-          meaning: chosen.meaning
+          translation: chosen.translation
         }
       });
       openAIClientRef.current?.updateContext({
@@ -361,9 +395,9 @@ export const App: React.FC = () => {
           word: chosen.word,
           language: wordLang.name,
           locale: wordLang.code,
-          phonetic: chosen.phonetic,
+          ipa: chosen.ipa,
           syllables: chosen.syllables,
-          meaning: chosen.meaning
+          translation: chosen.translation
         }
       });
 
@@ -413,9 +447,9 @@ export const App: React.FC = () => {
           word: currentWord.word,
           language: currentLanguage.name,
           locale: currentLanguage.code,
-          phonetic: currentWord.phonetic,
+          ipa: currentWord.ipa,
           syllables: currentWord.syllables,
-          meaning: currentWord.meaning
+          translation: currentWord.translation
         },
         onStatusChange: (status) => setLiveStatus(status),
         onAudioLevel: (lvl) => setAudioLevel(lvl),
@@ -458,9 +492,9 @@ export const App: React.FC = () => {
           word: currentWord.word,
           language: currentLanguage.name,
           locale: currentLanguage.code,
-          phonetic: currentWord.phonetic,
+          ipa: currentWord.ipa,
           syllables: currentWord.syllables,
-          meaning: currentWord.meaning
+          translation: currentWord.translation
         },
         onStatusChange: (status) => setLiveStatus(status),
         onAudioLevel: (lvl) => setAudioLevel(lvl),
@@ -565,7 +599,8 @@ export const App: React.FC = () => {
           speechText,
           geminiKey,
           geminiVoice || 'Puck',
-          'English'
+          'English',
+          geminiTtsModel
         );
         setIsPlayingAdvice(false);
         return;
@@ -599,7 +634,7 @@ export const App: React.FC = () => {
     } finally {
       setIsPlayingAdvice(false);
     }
-  }, [engine, liveStatus, currentWord.word, openAIKey, openAIVoice, geminiKey, geminiVoice]);
+  }, [engine, liveStatus, currentWord.word, openAIKey, openAIVoice, geminiKey, geminiVoice, geminiTtsModel]);
 
   // Play Native Speech - Uses live coach modeling or Neural TTS!
   const handlePlayNative = async () => {
@@ -624,12 +659,13 @@ export const App: React.FC = () => {
           `Pronounce the word "${currentWord.word}" authentically in native ${currentLanguage.name}. Speak only the word clearly and naturally with perfect accent, then pause.`
         );
       } else if (geminiKey && (engine === 'gemini' || !openAIKey)) {
-        // Use Gemini Neural Audio Speech
+        // Use Gemini Neural Audio Speech (3.8 Flash TTS)
         await LLMAudioService.speakWithGemini(
           currentWord.word,
           geminiKey,
           geminiVoice || 'Puck',
-          currentLanguage.name
+          currentLanguage.name,
+          geminiTtsModel
         );
       } else if (openAIKey) {
         // Use OpenAI LLM Audio Speech model
@@ -673,10 +709,12 @@ export const App: React.FC = () => {
         );
       } else if (geminiKey && (engine === 'gemini' || !openAIKey)) {
         await LLMAudioService.speakWithGemini(
-          `Pronounce "${currentWord.word}" slowly in ${currentLanguage.name}, enunciating each syllable clearly`,
+          currentWord.word,
           geminiKey,
           geminiVoice || 'Puck',
-          currentLanguage.name
+          currentLanguage.name,
+          geminiTtsModel,
+          0.75
         );
       } else if (openAIKey) {
         await LLMAudioService.speakWithOpenAI(currentWord.word, {
@@ -705,7 +743,8 @@ export const App: React.FC = () => {
           syllable,
           geminiKey,
           geminiVoice || 'Puck',
-          currentLanguage.name
+          currentLanguage.name,
+          geminiTtsModel
         );
       } else if (openAIKey) {
         await LLMAudioService.speakWithOpenAI(syllable, {
@@ -1011,6 +1050,8 @@ export const App: React.FC = () => {
               hasGeminiKey={Boolean(geminiKey)}
               openAIKey={openAIKey}
               geminiKey={geminiKey}
+              geminiVoice={geminiVoice}
+              geminiTtsModel={geminiTtsModel}
               openAIVoice={openAIVoice}
               onOpenKeyModal={() => setIsKeyModalOpen(true)}
             />
@@ -1075,7 +1116,12 @@ export const App: React.FC = () => {
                     liveStatus={liveStatus}
                     isPlayingAudio={isPlayingAudio}
                     isTestingVoice={isTestingVoice}
-                    hasLLMVoice={Boolean(openAIKey)}
+                    hasLLMVoice={Boolean(geminiKey || openAIKey)}
+                    llmVoiceLabel={
+                      geminiKey && (engine === 'gemini' || !openAIKey)
+                        ? getGeminiTtsModelShortLabel(geminiTtsModel)
+                        : 'OpenAI TTS'
+                    }
                     isGeneratingAIWord={isGeneratingAIWord}
                     onPlayNative={handlePlayNative}
                     onPlaySlow={handlePlaySlow}
@@ -1107,6 +1153,10 @@ export const App: React.FC = () => {
                       effectiveCoachingLanguageName={effectiveCoachingLanguageName}
                       voiceName={engine === 'gemini' ? (geminiVoice || 'Puck') : (openAIVoice || 'alloy')}
                       geminiModel={geminiModel}
+                      onSelectVoice={(voice) => {
+                        setGeminiVoice(voice);
+                        localStorage.setItem('gemini_voice', voice);
+                      }}
                       onSelectCoachingLanguage={(langId) => {
                         setCoachingLanguage(langId);
                         localStorage.setItem('coaching_language', langId);
@@ -1156,6 +1206,7 @@ export const App: React.FC = () => {
         geminiVoice={geminiVoice}
         openAIVoice={openAIVoice}
         geminiModel={geminiModel}
+        geminiTtsModel={geminiTtsModel}
         onSaveKeys={handleSaveKeys}
         onClose={() => setIsKeyModalOpen(false)}
       />

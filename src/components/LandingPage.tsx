@@ -21,6 +21,7 @@ import { LANGUAGES, WORDS_DATABASE } from '../data/words';
 import { LanguageId, WordItem } from '../types';
 import { SpeechService } from '../services/speechService';
 import { LLMAudioService } from '../services/llmAudioService';
+import { DEFAULT_GEMINI_TTS_MODEL, getGeminiTtsModelShortLabel } from '../data/geminiVoices';
 
 // Design Read: Tactile acoustic voice laboratory and phonetics studio for language learners and linguists.
 // Dials: DESIGN_VARIANCE: 8, MOTION_INTENSITY: 6, VISUAL_DENSITY: 4.
@@ -32,6 +33,8 @@ interface LandingPageProps {
   hasGeminiKey: boolean;
   openAIKey?: string;
   geminiKey?: string;
+  geminiVoice?: string;
+  geminiTtsModel?: string;
   openAIVoice?: string;
   onOpenKeyModal: () => void;
 }
@@ -42,6 +45,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   hasGeminiKey,
   openAIKey,
   geminiKey,
+  geminiVoice,
+  geminiTtsModel,
   openAIVoice,
   onOpenKeyModal
 }) => {
@@ -64,7 +69,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     if (!previewWord || isPlayingPreview) return;
     setIsPlayingPreview(true);
     try {
-      if (openAIKey) {
+      if (geminiKey) {
+        await LLMAudioService.speakWithGemini(
+          previewWord.word,
+          geminiKey,
+          geminiVoice || 'Puck',
+          previewLanguage.name,
+          geminiTtsModel || DEFAULT_GEMINI_TTS_MODEL,
+          slow ? 0.75 : 1.0
+        );
+      } else if (openAIKey) {
         await LLMAudioService.speakWithLLM(previewWord.word, {
           apiKey: openAIKey,
           voice: openAIVoice || 'alloy',
@@ -91,7 +105,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setActiveSyllable(syl);
     setIsPlayingPreview(true);
     try {
-      if (openAIKey) {
+      if (geminiKey) {
+        await LLMAudioService.speakWithGemini(
+          syl,
+          geminiKey,
+          geminiVoice || 'Puck',
+          previewLanguage.name,
+          geminiTtsModel || DEFAULT_GEMINI_TTS_MODEL
+        );
+      } else if (openAIKey) {
         await LLMAudioService.speakWithLLM(syl, {
           apiKey: openAIKey,
           voice: openAIVoice || 'alloy',
@@ -220,7 +242,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               {/* Acoustic Fidelity Notice: API Key vs Browser WebSpeech (Zero em-dashes) */}
-              {!hasOpenAIKey ? (
+              {!hasGeminiKey && !hasOpenAIKey ? (
                 <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs shadow-2xs">
                   <div className="flex items-start gap-2.5 min-w-0">
                     <div className="p-1.5 rounded-lg bg-amber-100 text-amber-900 shrink-0 mt-0.5">
@@ -231,7 +253,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         Browser WebSpeech in use: Limited Acoustic Fidelity
                       </p>
                       <p className="text-[11px] text-amber-800 leading-relaxed font-sans">
-                        Without an API key, audio uses browser speech synthesis and will not sound authentic for non-Latin phonemes (like Kannada, Sanskrit, or Icelandic). Add an OpenAI API key for native neural speech modeling.
+                        Without an API key, audio uses browser speech synthesis and will not sound authentic for non-Latin phonemes (like Kannada, Sanskrit, or Icelandic). Add a Google Gemini or OpenAI API key for native neural speech modeling.
                       </p>
                     </div>
                   </div>
@@ -249,7 +271,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="mb-5 flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-mono shadow-2xs">
                   <div className="flex items-center gap-2 min-w-0">
                     <Sparkle size={15} weight="fill" className="text-emerald-700 shrink-0" />
-                    <span className="truncate">High-Fidelity Neural Audio Active (OpenAI Audio: {openAIVoice || 'alloy'})</span>
+                    <span className="truncate">
+                      {hasGeminiKey
+                        ? `High-Fidelity Neural Audio Active (Gemini ${getGeminiTtsModelShortLabel(geminiTtsModel)}: ${geminiVoice || 'Puck'})`
+                        : `High-Fidelity Neural Audio Active (OpenAI Audio: ${openAIVoice || 'alloy'})`}
+                    </span>
                   </div>
                   <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-800 hidden sm:inline shrink-0">Authentic Phonetics</span>
                 </div>
@@ -431,7 +457,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Bidirectional Conversational Streaming
                 </h3>
                 <p className="text-xs text-slate-300 leading-relaxed font-sans max-w-lg">
-                  Direct peer-to-peer WebRTC SDP negotiation with OpenAI <code className="font-mono text-[11px] bg-slate-800 text-slate-200 px-1 py-0.5 rounded">gpt-live-1</code> and Google Gemini 3.8 Live. Interrupt naturally, repeat phonemes mid-stride, and experience sub-250ms conversational turnaround without push-to-talk delays.
+                  Direct peer-to-peer WebRTC SDP negotiation with OpenAI <code className="font-mono text-[11px] bg-slate-800 text-slate-200 px-1 py-0.5 rounded">gpt-live-1</code> and Google <code className="font-mono text-[11px] bg-slate-800 text-slate-200 px-1 py-0.5 rounded">gemini-4-live</code>. Interrupt naturally, repeat phonemes mid-stride, and experience sub-250ms conversational turnaround without push-to-talk delays.
                 </p>
               </div>
 
@@ -707,25 +733,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="w-8 h-8 rounded-xl bg-neutral-900 text-white flex items-center justify-center">
                     <Cpu size={16} weight="bold" />
                   </div>
-                  <span className="font-bold font-display text-neutral-900">Google Gemini 3.8 Live</span>
+                  <span className="font-bold font-display text-neutral-900">Google Gemini 4 Live</span>
                 </div>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-neutral-200 text-neutral-800 font-semibold uppercase">
-                  WebSocket Stream
+                  WebSocket &amp; 3.8 TTS
                 </span>
               </div>
 
               <p className="text-xs text-neutral-600 leading-relaxed font-sans">
-                Streaming multimodal WebSocket connection to Gemini 3.8 Live and 3.8 Live Extended Thinking with 24kHz audio. Near real-time reasoning and multi-lingual phonology across Indian, East Asian, and European linguistic families.
+                Streaming multimodal WebSocket connection to <code className="font-mono text-[11px] bg-neutral-200/60 px-1 py-0.5 rounded">gemini-4-live</code> paired with <code className="font-mono text-[11px] bg-neutral-200/60 px-1 py-0.5 rounded">gemini-3.8-flash-tts</code> studio WAV synthesis for authentic phonology across Indian, East Asian, and European linguistic families.
               </p>
 
               <div className="pt-1 text-xs font-mono text-neutral-700 space-y-1.5">
                 <div className="flex items-center gap-1.5">
                   <Check size={13} weight="bold" className="text-neutral-900" />
-                  <span>Fluid Dialogue &amp; Extended Thinking</span>
+                  <span>Gemini 4 Live &amp; 3.8 Flash Studio TTS</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Check size={13} weight="bold" className="text-neutral-900" />
-                  <span>5 Distinct Neural Voice Personas</span>
+                  <span>30 Studio Neural Voice Personas</span>
                 </div>
               </div>
 
