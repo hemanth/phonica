@@ -79,9 +79,6 @@ export const Header: React.FC<HeaderProps> = ({
                   phonica
                 </span>
               </div>
-              <p className="text-[10px] sm:text-[11px] text-neutral-500 hidden md:block font-mono">
-                Polyglot Pronunciation / Voice Studio
-              </p>
             </div>
           </button>
 
@@ -127,23 +124,25 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Action Controls & Engine State */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           
-          {/* Practice Telemetry - Desktop (Studio Mode) */}
+          {/* Practice Telemetry - Wide Desktop (Studio Mode) */}
           {currentView === 'studio' && (
-            <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-neutral-200/90 font-mono text-xs shadow-[0_1px_2px_rgba(0,0,0,0.04)] text-neutral-600">
+            <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-neutral-200/90 font-mono text-xs shadow-[0_1px_2px_rgba(0,0,0,0.04)] text-neutral-600 whitespace-nowrap">
               <span>Streak <strong className="text-[#0A0A0A] font-semibold">{streak}</strong></span>
               <span className="text-neutral-300">·</span>
               <span><strong className="text-[#0A0A0A] font-semibold">{masteredCount}</strong> mastered</span>
             </div>
           )}
 
-          {/* Engine Status pill */}
-          <div className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-mono font-medium transition-all ${statusInfo.bg}`}>
-            <span className={`w-1.5 h-1.5 rounded-full ${statusInfo.dot}`} />
-            <span className="hidden md:inline">{statusInfo.text}</span>
-            <span className="text-[10px] uppercase tracking-wide opacity-75">
-              {engine === 'gemini' ? 'Gemini' : engine === 'openai' ? 'GPT-Live' : 'Web Audio'}
-            </span>
-          </div>
+          {/* Engine Status pill (exceptions / active states only) */}
+          {status !== 'idle' && (
+            <div className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-mono font-medium transition-all whitespace-nowrap ${statusInfo.bg}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${statusInfo.dot}`} />
+              <span className="hidden md:inline">{statusInfo.text}</span>
+              <span className="text-[10px] uppercase tracking-wide opacity-75">
+                {engine === 'gemini' ? 'Gemini' : engine === 'openai' ? 'GPT-Live' : 'Web Audio'}
+              </span>
+            </div>
+          )}
 
           {currentView === 'landing' ? (
             /* Landing View Quick CTA */
@@ -162,7 +161,7 @@ export const Header: React.FC<HeaderProps> = ({
                 whileTap={{ scale: 0.98 }}
                 onClick={onOpenCustomWord}
                 aria-label="Add custom practice word"
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-neutral-50 text-neutral-800 border border-neutral-200/90 text-xs font-medium transition-all shadow-[0_1px_2px_rgba(0,0,0,0.04),inset_0_1px_0_rgba(255,255,255,1)] cursor-pointer min-h-[38px] active:scale-[0.98]"
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-white hover:bg-neutral-50 text-neutral-800 border border-neutral-200/90 text-xs font-medium transition-all shadow-[0_1px_2px_rgba(0,0,0,0.04),inset_0_1px_0_rgba(255,255,255,1)] cursor-pointer min-h-[38px] active:scale-[0.98] whitespace-nowrap"
                 title="Practice your own custom word"
               >
                 <Plus size={14} weight="bold" className="text-neutral-800" />
@@ -175,7 +174,7 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={onRandomWord}
                 disabled={isGeneratingAIWord}
                 aria-label="Roll a new random word"
-                className="flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl bg-[#0A0A0A] hover:bg-neutral-800 disabled:opacity-80 text-white text-xs font-semibold transition-all shadow-[0_10px_20px_-6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.15)] ring-1 ring-black/20 cursor-pointer min-h-[38px] active:scale-[0.98]"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0A0A0A] hover:bg-neutral-800 disabled:opacity-80 text-white text-xs font-semibold transition-all shadow-[0_10px_20px_-6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.15)] ring-1 ring-black/20 cursor-pointer min-h-[38px] active:scale-[0.98] whitespace-nowrap"
                 title="Generate a new random pronunciation challenge"
               >
                 {isGeneratingAIWord ? (
@@ -198,7 +197,7 @@ export const Header: React.FC<HeaderProps> = ({
             whileTap={{ scale: 0.98 }}
             onClick={onOpenKeys}
             aria-label="Configure API Keys"
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition-all cursor-pointer min-h-[38px] active:scale-[0.98] ${
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium border transition-all cursor-pointer min-h-[38px] active:scale-[0.98] whitespace-nowrap ${
               isKeySet 
                 ? 'bg-white hover:bg-neutral-50 text-neutral-800 border-neutral-200/90 shadow-[0_1px_2px_rgba(0,0,0,0.04),inset_0_1px_0_rgba(255,255,255,1)]' 
                 : 'bg-amber-50 text-amber-900 border-amber-300 font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.04)]'

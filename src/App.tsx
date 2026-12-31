@@ -1069,7 +1069,7 @@ export const App: React.FC = () => {
           >
             <ScrollToTopOnMount />
             {/* Main Studio Viewport: Mobile-Responsive Layout */}
-            <main id="studio" className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8 space-y-4 sm:space-y-6 scroll-mt-20">
+            <main data-view="studio" className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8 space-y-4 sm:space-y-6 scroll-mt-20">
               
               {/* Studio Navigation Breadcrumb */}
               <div className="flex items-center justify-between gap-3 pb-2 border-b border-neutral-200/80">
