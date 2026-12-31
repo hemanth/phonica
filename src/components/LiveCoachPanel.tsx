@@ -204,15 +204,15 @@ export const LiveCoachPanel: React.FC<LiveCoachPanelProps> = ({
         </div>
 
         {/* Spoken Coaching Stream Language Selector (Default: EN_US) */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 p-2.5 rounded-xl bg-neutral-50/90 border border-neutral-200/80 text-xs">
-          <div className="flex items-center gap-1.5 font-mono text-neutral-800 min-w-0">
+        <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-neutral-50/90 border border-neutral-200/80 text-xs min-w-0">
+          <div className="flex items-center gap-1.5 font-mono text-neutral-800 shrink-0 whitespace-nowrap">
             <Translate size={15} weight="bold" className="text-neutral-900 shrink-0" />
-            <span className="font-semibold text-[11px] sm:text-xs">Coaching Stream:</span>
+            <span className="font-semibold text-xs">Coach</span>
           </div>
           <select
             value={coachingLanguage}
             onChange={(e) => onSelectCoachingLanguage(e.target.value)}
-            className="w-full sm:w-auto px-2.5 py-1 rounded-lg bg-white border border-neutral-200/90 text-[#0A0A0A] font-mono text-xs font-semibold focus:outline-none focus:border-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.04)] cursor-pointer"
+            className="min-w-0 flex-1 max-w-[230px] px-2.5 py-1.5 rounded-lg bg-white border border-neutral-200/90 text-[#0A0A0A] font-mono text-xs font-semibold truncate focus:outline-none focus:border-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.04)] cursor-pointer"
             title="Language spoken by the AI coach for explanations and feedback"
           >
             {COACHING_LANGUAGES.map((cl) => (
