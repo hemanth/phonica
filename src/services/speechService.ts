@@ -1,4 +1,9 @@
 import { Language, WordItem, PronunciationScore } from '../types';
+import {
+  PHONICA_MIC_WORKLET,
+  supportsTinyAsr,
+  transcribeWithTinyAsr,
+} from './tinyasrService';
 
 export class SpeechService {
   // Speech Synthesis
@@ -89,7 +94,7 @@ export class SpeechService {
       syllableMatch: syllableMatches,
       feedback,
       accentNote,
-      engineName: 'Browser Web Speech',
+      engineName: supportsTinyAsr(_language.code) ? 'TinyASR WASM' : 'Browser Web Speech',
       timestamp: Date.now()
     };
   }
@@ -114,13 +119,144 @@ export class SpeechService {
     return matrix[b.length][a.length];
   }
 
-  // Browser Web Speech Recognition
+  // Offline TinyASR WASM recognition (falls back to Browser Web Speech for unsupported languages like ga/haw/nah/sa)
   static recordAndRecognize(
     language: Language,
     onResult: (text: string) => void,
     onError: (err: string) => void,
     onAudioLevel?: (level: number) => void
   ): { stop: () => void } {
+    if (supportsTinyAsr(language.code) && typeof AudioWorkletNode !== 'undefined') {
+      let stopped = false;
+      let finalized = false;
+      let mediaStream: MediaStream | null = null;
+      let audioCtx: AudioContext | null = null;
+      let workletNode: AudioWorkletNode | null = null;
+      let animFrame: number | null = null;
+      let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+      let maxTimer: ReturnType<typeof setTimeout> | null = null;
+      let hasSpeech = false;
+      const chunks: Float32Array[] = [];
+
+      const cleanup = () => {
+        if (silenceTimer) {
+          clearTimeout(silenceTimer);
+          silenceTimer = null;
+        }
+        if (maxTimer) {
+          clearTimeout(maxTimer);
+          maxTimer = null;
+        }
+        if (animFrame) {
+          cancelAnimationFrame(animFrame);
+          animFrame = null;
+        }
+        try { workletNode?.disconnect(); } catch {}
+        workletNode = null;
+        if (mediaStream) {
+          mediaStream.getTracks().forEach(t => t.stop());
+          mediaStream = null;
+        }
+        if (audioCtx && audioCtx.state !== 'closed') {
+          audioCtx.close().catch(() => {});
+        }
+        audioCtx = null;
+        onAudioLevel?.(0);
+      };
+
+      const finish = async () => {
+        if (finalized) return;
+        finalized = true;
+        cleanup();
+        const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+        if (totalLen < 1600) {
+          onResult('');
+          return;
+        }
+        const merged = new Float32Array(totalLen);
+        let off = 0;
+        for (const c of chunks) {
+          merged.set(c, off);
+          off += c.length;
+        }
+        try {
+          const text = await transcribeWithTinyAsr(merged, language.code);
+          onResult(text);
+        } catch (err: any) {
+          onError(err?.message || 'TinyASR transcription failed');
+        }
+      };
+
+      (async () => {
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (stopped) {
+            cleanup();
+            return;
+          }
+          audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+          const url = URL.createObjectURL(new Blob([PHONICA_MIC_WORKLET], { type: 'text/javascript' }));
+          await audioCtx.audioWorklet.addModule(url);
+          URL.revokeObjectURL(url);
+          if (stopped) {
+            cleanup();
+            return;
+          }
+
+          const src = audioCtx.createMediaStreamSource(mediaStream);
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 64;
+          src.connect(analyser);
+
+          workletNode = new AudioWorkletNode(audioCtx, 'phonica-mic');
+          workletNode.port.onmessage = (ev: MessageEvent<Float32Array>) => {
+            if (finalized) return;
+            const pcm = ev.data;
+            chunks.push(pcm);
+            let sumSq = 0;
+            for (let i = 0; i < pcm.length; i++) sumSq += pcm[i] * pcm[i];
+            const rms = Math.sqrt(sumSq / pcm.length);
+            if (rms > 0.015) {
+              hasSpeech = true;
+              if (silenceTimer) {
+                clearTimeout(silenceTimer);
+                silenceTimer = null;
+              }
+            } else if (hasSpeech && !silenceTimer) {
+              silenceTimer = setTimeout(() => void finish(), 1200);
+            }
+          };
+          src.connect(workletNode);
+          if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+          if (onAudioLevel) {
+            const data = new Uint8Array(analyser.frequencyBinCount);
+            const loop = () => {
+              if (finalized || stopped) return;
+              analyser.getByteFrequencyData(data);
+              let sum = 0;
+              for (let i = 0; i < data.length; i++) sum += data[i];
+              onAudioLevel(Math.min(1, (sum / data.length / 255) * 2.5));
+              animFrame = requestAnimationFrame(loop);
+            };
+            loop();
+          }
+
+          maxTimer = setTimeout(() => void finish(), 10000);
+        } catch (err: any) {
+          cleanup();
+          onError(err?.message || 'Microphone access failed');
+        }
+      })();
+
+      return {
+        stop: () => {
+          stopped = true;
+          void finish();
+        },
+      };
+    }
+
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
